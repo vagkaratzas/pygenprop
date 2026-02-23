@@ -197,15 +197,12 @@ class AssignmentCache(object):
             for step in genome_property.steps:
                 current_step_assignments[step.number] = self.bootstrap_assignments_from_step(step)
 
-            if required_steps:
-                required_step_numbers = [step.number for step in required_steps]
-                required_step_values = [step_value for step_number, step_value in current_step_assignments.items() if
-                                        step_number in required_step_numbers]
-                genome_property_assignment = calculate_property_assignment_from_required_steps(required_step_values,
-                                                                                               genome_property.threshold)
-            else:
-                genome_property_assignment = calculate_property_assignment_from_all_steps(
-                    list(current_step_assignments.values()))
+            required_step_numbers = {step.number for step in required_steps}
+            required_step_values = [step_value for step_number, step_value in current_step_assignments.items() if
+                                    step_number in required_step_numbers]
+            all_step_values = list(current_step_assignments.values())
+            genome_property_assignment = calculate_property_assignment_from_required_steps(
+                required_step_values, genome_property.threshold, all_step_assignments=all_step_values)
 
             self.cache_property_assignment(genome_property.id, genome_property_assignment)
 
@@ -249,31 +246,12 @@ class AssignmentCache(object):
         :return: The assignment for the functional element.
         """
 
-        element_evidences = functional_element.evidence
-
-        evidence_assignments_and_sufficients = []
-        for current_evidence in element_evidences:
+        evidence_assignments = []
+        for current_evidence in functional_element.evidence:
             evidence_assignment = self.bootstrap_assignments_from_evidence(current_evidence)
+            evidence_assignments.append(evidence_assignment)
 
-            sufficient = current_evidence.sufficient
-
-            evidence_assignments_and_sufficients.append((evidence_assignment, sufficient))
-
-        sufficient_evidence_assignments = [assignment for assignment, sufficient in evidence_assignments_and_sufficients
-                                           if sufficient]
-
-        if sufficient_evidence_assignments:
-            sufficient_assignment = calculate_step_or_functional_element_assignment(sufficient_evidence_assignments,
-                                                                                    sufficient_scheme=True)
-            if sufficient_assignment == 'YES':
-                functional_element_assignment = 'YES'
-            else:
-                functional_element_assignment = 'NO'
-        else:
-            evidence_assignments = [assignment for assignment, sufficient in evidence_assignments_and_sufficients]
-            functional_element_assignment = calculate_step_or_functional_element_assignment(evidence_assignments)
-
-        return functional_element_assignment
+        return calculate_step_or_functional_element_assignment(evidence_assignments, sufficient_scheme=True)
 
     def bootstrap_assignments_from_evidence(self, current_evidence: Evidence):
         """
@@ -412,18 +390,13 @@ class AssignmentCacheWithMatches(AssignmentCache):
         AssignmentCache.__init__(self, interpro_signature_accessions=identifiers, sample_name=sample_name)
 
 
-def calculate_property_assignment_from_required_steps(required_step_assignments: list, threshold: int = 0):
+def calculate_property_assignment_from_required_steps(required_step_assignments: list, threshold: int = 0,
+                                                       all_step_assignments: list = None):
     """
     Takes the assignment results for each required step of a genome property and uses them to
-    assign a result for the property itself. This is the classic algorithm used by EBI Genome Properties.
+    assign a result for the property itself. This is the algorithm used by EBI Genome Properties Perl code.
 
     From: https://genome-properties.readthedocs.io/en/latest/calculating.html
-
-    To determine if the GP resolves to a YES (all required steps are present), NO (too few required steps are present)
-    or PARTIAL (the number of required steps present is greater than the threshold, indicating that some evidence of
-    the presence of the GP can be assumed).
-
-    Child steps must be present ('YES') not partial.
 
     In Perl code for Genome Properties:
 
@@ -439,30 +412,27 @@ def calculate_property_assignment_from_required_steps(required_step_assignments:
             $def->result('YES'); #All steps found.
         }
 
-    If no required steps are found or the number found is less than or equal to the threshold --> No
-    Else if any are missing --> PARTIAL
-    ELSE (none are missing) --> YES
+    $found counts ALL found steps (required and optional); $missing counts only unfound required steps.
+    Optional steps (RQ=0) contribute to $found but do not contribute to $missing.
 
-    So for problem space ALL_PRESENT > THRESHOLD > NONE_PRESENT:
-
-    YES when ALL_PRESENT = CHILD_YES_COUNT
-    PARTIAL when CHILD_YES_COUNT > THRESHOLD
-    NO when CHILD_YES_COUNT <= THRESHOLD
-
-    :param required_step_assignments: A list of assignment results for child steps or genome properties.
+    :param required_step_assignments: A list of assignment results for required (RQ=1) steps only.
     :param threshold: The threshold of 'YES' assignments necessary for a 'PARTIAL' assignment.
+    :param all_step_assignments: A list of assignment results for all steps (required + optional).
+                                  If None, falls back to required_step_assignments only.
     :return: The parent's assignment result.
     """
-    yes_count = required_step_assignments.count('YES')
+    if all_step_assignments is None:
+        all_step_assignments = required_step_assignments
 
-    if yes_count == len(required_step_assignments):
-        genome_property_result = 'YES'
-    elif yes_count > threshold:
-        genome_property_result = 'PARTIAL'
+    found = all_step_assignments.count('YES')
+    missing = len(required_step_assignments) - required_step_assignments.count('YES')
+
+    if found == 0 or found <= threshold:
+        return 'NO'
+    elif missing:
+        return 'PARTIAL'
     else:
-        genome_property_result = 'NO'
-
-    return genome_property_result
+        return 'YES'
 
 
 def calculate_property_assignment_from_all_steps(child_assignments: list):

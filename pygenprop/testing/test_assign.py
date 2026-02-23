@@ -384,7 +384,10 @@ class TestAssign(unittest.TestCase):
         self.assertEqual(assignment, 'YES')
 
     def test_assign_functional_element_one_non_sufficient_identifier(self):
-        """Test assignment of a functional element when there is one non-sufficient identifier present."""
+        """Test assignment of a functional element when sufficient EVs are absent but a non-sufficient EV is present.
+
+        With Perl-matching OR logic, any found EV (sufficient or not) results in YES.
+        """
 
         test_cache = AssignmentCache(interpro_signature_accessions=['TIGR03115', 'TIGR03118', 'TIGR03120'])
 
@@ -404,7 +407,7 @@ class TestAssign(unittest.TestCase):
 
         assignment = test_cache.bootstrap_assignments_from_functional_element(parsed_functional_element)
 
-        self.assertEqual(assignment, 'NO')
+        self.assertEqual(assignment, 'YES')
 
     def test_assign_functional_element_when_two_sufficient_identifiers(self):
         """Test assignment of a functional element when there are two sufficient identifiers and one is present."""
@@ -453,7 +456,10 @@ class TestAssign(unittest.TestCase):
         self.assertEqual(assignment, 'NO')
 
     def test_assign_functional_element_no_sufficient_one_present(self):
-        """Test assignment of a functional element when no sufficient identifiers and one is present."""
+        """Test assignment of a functional element when no sufficient identifiers and some are present.
+
+        With Perl-matching OR logic, any found EV results in YES even without sufficient markers.
+        """
 
         test_cache = AssignmentCache(interpro_signature_accessions=['TIGR03115', 'TIGR03117', 'TIGR03120'])
 
@@ -463,7 +469,7 @@ class TestAssign(unittest.TestCase):
             ('ID', 'Aferr subtype specific proteins'),
             ('RQ', '0'),
             ('EV', 'IPR017545; TIGR03114'),  # NO
-            ('EV', 'IPR017547; TIGR03117'),  # NO
+            ('EV', 'IPR017547; TIGR03117'),  # YES
             ('TG', 'GO:0043571;'),
             ('EV', 'IPR017552; TIGR03120;'),  # YES
             ('TG', 'GO:0043573;')
@@ -473,7 +479,7 @@ class TestAssign(unittest.TestCase):
 
         assignment = test_cache.bootstrap_assignments_from_functional_element(parsed_functional_element)
 
-        self.assertEqual(assignment, 'NO')
+        self.assertEqual(assignment, 'YES')
 
     def test_assign_functional_element_no_sufficient_all_present(self):
         """Test assignment of a functional element when no sufficient identifiers and all present."""
@@ -582,14 +588,17 @@ class TestAssign(unittest.TestCase):
         self.assertEqual(assignment, 'YES')
 
     def test_genome_property_assignment_non_required_one_present(self):
-        """Test assignment of a genome property when one marker is present but none are required."""
+        """Test assignment of a genome property when one marker is present but none are required.
+
+        With Perl-matching logic, found=1 and missing=0 (no required steps) gives YES.
+        """
 
         test_cache = AssignmentCache(interpro_signature_accessions=['TIGR03565'])
         test_property = self.tree.root
 
         assignment = test_cache.bootstrap_assignments_from_genome_property(test_property)
 
-        self.assertEqual(assignment, 'PARTIAL')
+        self.assertEqual(assignment, 'YES')
 
     def test_genome_property_assignment_non_required_none_present(self):
         """Test assignment of genome properties when no markers are present and none are required."""
@@ -728,6 +737,67 @@ class TestAssign(unittest.TestCase):
 
         test_property = parse_genome_property(property_rows)
 
+        test_property.threshold = 0
+        assignment = test_cache.bootstrap_assignments_from_genome_property(test_property)
+
+        self.assertEqual(assignment, 'YES')
+
+    def test_genome_property_assignment_optional_found_required_missing(self):
+        """Test that an optional step found counts as positive evidence even when a required step is missing.
+
+        Perl logic: found counts ALL steps (required + optional); missing counts only unfound required steps.
+        One optional found + one required missing → found=1 > threshold=0, missing=1 → PARTIAL.
+        """
+
+        test_cache = AssignmentCache(interpro_signature_accessions=['TIGR03567'])
+
+        property_rows = [
+            ('AC', 'GenProp0089'),
+            ('DE', 'Coenzyme F420 utilization'),
+            ('TP', 'GUILD'),
+            ('--', ''),
+            ('SN', '1'),
+            ('ID', 'LLM-family F420-associated subfamilies'),
+            ('RQ', '1'),
+            ('EV', 'IPR019910; TIGR03564; sufficient;'),  # NO (required, missing)
+            ('--', ''),
+            ('SN', '2'),
+            ('ID', 'LLM-family F420-associated subfamilies'),
+            ('RQ', '0'),
+            ('EV', 'IPR019910; TIGR03567; sufficient;')  # YES (optional, found)
+        ]
+
+        test_property = parse_genome_property(property_rows)
+        test_property.threshold = 0
+        assignment = test_cache.bootstrap_assignments_from_genome_property(test_property)
+
+        self.assertEqual(assignment, 'PARTIAL')
+
+    def test_genome_property_assignment_all_optional_one_found(self):
+        """Test that finding one optional step from an all-optional property gives YES.
+
+        Perl logic: when there are no required steps, missing=0, so any found step yields YES.
+        """
+
+        test_cache = AssignmentCache(interpro_signature_accessions=['TIGR03565'])
+
+        property_rows = [
+            ('AC', 'GenProp0089'),
+            ('DE', 'Coenzyme F420 utilization'),
+            ('TP', 'GUILD'),
+            ('--', ''),
+            ('SN', '1'),
+            ('ID', 'LLM-family F420-associated subfamilies'),
+            ('RQ', '0'),
+            ('EV', 'IPR019910; TIGR03564; sufficient;'),  # NO (optional)
+            ('--', ''),
+            ('SN', '2'),
+            ('ID', 'LLM-family F420-associated subfamilies'),
+            ('RQ', '0'),
+            ('EV', 'IPR019910; TIGR03565; sufficient;')  # YES (optional)
+        ]
+
+        test_property = parse_genome_property(property_rows)
         test_property.threshold = 0
         assignment = test_cache.bootstrap_assignments_from_genome_property(test_property)
 
